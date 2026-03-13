@@ -31,14 +31,15 @@
 
 #include <numpy/numpyconfig.h>
 
-// Check it is built with right version
-// (should be backward compatible down to 1.23.5)
+// Check that we build against a NumPy C API new enough for the wrapper.
+// The wrapper is intended to remain source-compatible with newer NumPy
+// releases, so only reject builds that are older than the baseline API.
 // https://github.com/numpy/numpy/blob/main/numpy/_core/include/numpy/numpyconfig.h
-#if (NPY_API_VERSION != NPY_2_3_API_VERSION    )
+#if (NPY_API_VERSION < NPY_1_23_API_VERSION)
 #define STR_HELPER(x) #x
 #define STR(x) STR_HELPER(x)
 #pragma message ("Building with numpy version " STR(NPY_API_VERSION))
-#error "Error building with wrong NumPy API version"
+#error "Error building with unsupported NumPy API version"
 #endif
 
 #ifdef WIN

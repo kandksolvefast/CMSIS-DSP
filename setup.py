@@ -1,7 +1,6 @@
 #from distutils.core import setup, Extension
-from setuptools import setup, Extension,find_packages
+from setuptools import setup, Extension
 import io
-import glob
 import numpy
 import sys
 import os
@@ -24,9 +23,19 @@ __version__ = re.search(
     ).group(1)
 
 
-includes = [os.path.join(ROOT,"Include"),os.path.join(ROOT,"PrivateInclude"),os.path.join("PythonWrapper","cmsisdsp_pkg","src")]
+wrapper_includes = [
+    os.path.join(ROOT, "Include"),
+    os.path.join(ROOT, "PrivateInclude"),
+    os.path.join("PythonWrapper", "cmsisdsp_pkg", "src"),
+]
+cmsisdsp_includes = [
+    os.path.join(ROOT, "Include"),
+    os.path.join(ROOT, "PrivateInclude"),
+]
 
-linkargs=[]
+linkargs = []
+define_macros = [("CMSISDSP", None)]
+compile_args = []
 
 machine = platform.machine().lower()
 ARM = False
@@ -34,45 +43,27 @@ if machine == "aarch64" or machine == "arm64":
     ARM = True
 
 if sys.platform == 'win32':
-  cflags = ["-DWIN",
-            "-DCMSISDSP",
-            "-DUNALIGNED_SUPPORT_DISABLE"] 
+  define_macros.extend([
+      ("WIN", None),
+      ("UNALIGNED_SUPPORT_DISABLE", None),
+  ])
 elif sys.platform == 'darwin':
+  define_macros.append(("__GNUC_PYTHON__", None))
   if ARM:
      os.environ["ARCHFLAGS"] = "-arch arm64"
      linkargs = ["-arch", "arm64"]
-     cflags = ["-DARM_MATH_NEON",
-               "-Wno-attributes",
-               "-Wno-unused-function",
-               "-Wno-unused-variable",
-               "-Wno-implicit-function-declaration",
-               "-DCMSISDSP",
-               "-arch", "arm64",
-               "-D__GNUC_PYTHON__"]
+     compile_args = ["-arch", "arm64"]
   else:
-    cflags = ["-Wno-attributes",
-              "-Wno-unused-function",
-              "-Wno-unused-variable",
-              "-Wno-implicit-function-declaration",
-              "-DCMSISDSP",
-              "-D__GNUC_PYTHON__"]
+    compile_args = []
 
 else:
-  if ARM:
-    cflags = ["-DARM_MATH_NEON",
-              "-Wno-attributes",
-              "-Wno-unused-function",
-              "-Wno-unused-variable",
-              "-Wno-implicit-function-declaration",
-              "-DCMSISDSP",
-              "-D__GNUC_PYTHON__"]
-  else:
-    cflags = ["-Wno-attributes",
-              "-Wno-unused-function",
-              "-Wno-unused-variable",
-              "-Wno-implicit-function-declaration",
-              "-DCMSISDSP",
-              "-D__GNUC_PYTHON__"]
+  define_macros.append(("__GNUC_PYTHON__", None))
+  compile_args = [
+      "-Wno-attributes",
+      "-Wno-unused-function",
+      "-Wno-unused-variable",
+      "-Wno-implicit-function-declaration",
+  ]
   
 # Add dependencies
 transformMod = [] # transform + common + basic + complexf + fastmath + matrix + statistics
@@ -126,6 +117,22 @@ def isnotmissing(src):
   name=os.path.splitext(os.path.basename(src))[0]
   return(not (name in missing))
 
+
+def is_cmsisdsp_source(path):
+  src = str(path)
+  if not src.endswith(".c"):
+    return False
+  if path.name.startswith("_"):
+    return False
+  return notf16(src)
+
+
+cmsisdsp_lib_sources = [
+    str(path)
+    for path in sorted(pathlib.Path(ROOT, "Source").rglob("*.c"))
+    if is_cmsisdsp_source(path)
+]
+
 # If there are too many files, the linker command is failing on Windows.
 # So f16 functions are removed since they are not currently available in the wrapper.
 # A next version will have to structure this wrapper more cleanly so that the
@@ -153,30 +160,15 @@ window = list(filter(isnotmissing,list(filter(notf16, windowMod))))
 
 def mkModule(name,srcs,funcDir):
   localinc = os.path.join(ROOT,"Source",funcDir)
-  libdir = [os.path.join(ROOT,"PythonWrapper","build","bin_dsp")]
-  lib = ["CMSISDSP"]
-  extraobjs=[]
-  
-  if sys.platform.startswith('linux'):
-    lib = []
-    extraobjs = [os.path.join(ROOT,"PythonWrapper","build_linux","bin_dsp","libCMSISDSP.a")]
-    libdir = []
- 
-  if sys.platform.startswith('darwin'):
-    lib = []
-    extraobjs = [os.path.join(ROOT,"PythonWrapper","build_darwin","bin_dsp","libCMSISDSP.a")]
-    libdir = []
- 
   return(Extension(name,
                     sources = (srcs
                               )
                               ,
-                    include_dirs =  [localinc] + includes + [numpy.get_include()],
-                    extra_compile_args = cflags,
+                    include_dirs =  [localinc] + wrapper_includes + [numpy.get_include()],
+                    define_macros=define_macros,
+                    extra_compile_args = compile_args,
                     extra_link_args = linkargs,
-                    library_dirs = libdir,
-                    libraries=lib,
-                    extra_objects=extraobjs
+                    libraries=["CMSISDSP"],
                               ))
 
 flagsForCommonWithoutFFT=[]
@@ -227,6 +219,17 @@ def build():
                         moduleSVM,
                         moduleWindow
                         ],
+         libraries=[
+             (
+                 "CMSISDSP",
+                 {
+                     "sources": cmsisdsp_lib_sources,
+                     "include_dirs": cmsisdsp_includes,
+                     "macros": define_macros,
+                     "extra_compile_args": compile_args,
+                 },
+             )
+         ],
          include_package_data=True,
          author = 'Copyright (C) 2010-2025 ARM Limited or its affiliates. All rights reserved.',
          author_email = 'christophe.favergeon@arm.com',
